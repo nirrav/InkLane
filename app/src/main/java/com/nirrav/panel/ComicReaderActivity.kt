@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
+import com.nirrav.panel.data.ComicReadingHistoryStorage
 import com.nirrav.panel.ui.theme.PanelTheme
 import kotlinx.coroutines.CancellationException
 import java.io.File
@@ -191,13 +192,17 @@ fun ComicReader(
         offset = Offset.Zero
     }
 
-    LaunchedEffect(currentPage, comicKey, progressReady) {
+    LaunchedEffect(currentPage, comicKey, progressReady, pages.size) {
 
-        if (progressReady) {
+        if (progressReady && pages.isNotEmpty()) {
 
-            preferences.edit()
-                .putInt("last_page_$comicKey", currentPage)
-                .apply()
+            ComicReadingHistoryStorage.recordProgress(
+                context = context,
+                comicUri = comicUri,
+                comicName = comicName,
+                currentPageIndex = currentPage,
+                totalPages = pages.size
+            )
         }
     }
 

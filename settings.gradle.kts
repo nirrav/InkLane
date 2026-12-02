@@ -20,5 +20,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Panel"
+rootProject.name = "InkLane"
 include(":app")
