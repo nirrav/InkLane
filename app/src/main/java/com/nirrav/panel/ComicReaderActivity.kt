@@ -5,22 +5,34 @@ import android.os.Bundle
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Size
 import com.github.junrar.Archive
 import com.nirrav.panel.ui.theme.PanelTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.abs
 
 class ComicReaderActivity : ComponentActivity() {
 
@@ -58,7 +70,6 @@ class ComicReaderActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComicReader(
     comicUri: Uri,
@@ -107,6 +118,18 @@ fun ComicReader(
 
     var showBookmarks by remember {
         mutableStateOf(false)
+    }
+
+    var controlsVisible by remember {
+        mutableStateOf(true)
+    }
+
+    var scale by remember {
+        mutableFloatStateOf(1f)
+    }
+
+    var offset by remember {
+        mutableStateOf(Offset.Zero)
     }
 
     LaunchedEffect(comicUri) {
@@ -215,6 +238,11 @@ fun ComicReader(
         }
     }
 
+    LaunchedEffect(currentPage) {
+        scale = 1f
+        offset = Offset.Zero
+    }
+
     LaunchedEffect(currentPage, comicKey, progressReady) {
 
         if (progressReady) {
@@ -235,116 +263,232 @@ fun ComicReader(
             .apply()
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = comicName,
-                        maxLines = 1
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+    ) {
+
+        when {
+
+            loading -> {
+
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+
+                    CircularProgressIndicator(
+                        color = Color.White
                     )
-                },
-                navigationIcon = {
-                    TextButton(
+                }
+            }
+
+            error != null -> {
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+
+                    Text(
+                        text = error ?: "Unknown error",
+                        color = Color.White
+                    )
+
+                    Spacer(
+                        modifier = Modifier.height(16.dp)
+                    )
+
+                    Button(
                         onClick = onBack
                     ) {
                         Text("Back")
                     }
                 }
-            )
-        }
-    ) { padding ->
+            }
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+            pages.isNotEmpty() -> {
 
-            when {
+                val imageRequest = remember(pages[currentPage]) {
+                    ImageRequest.Builder(context)
+                        .data(pages[currentPage])
+                        .size(Size.ORIGINAL)
+                        .allowHardware(false)
+                        .build()
+                }
 
-                loading -> {
-
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-
-                            CircularProgressIndicator()
-
-                            Spacer(
-                                modifier = Modifier.height(16.dp)
-                            )
-
-                            Text("Loading comic...")
+                AsyncImage(
+                    model = imageRequest,
+                    contentDescription = "Comic page ${currentPage + 1}",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            translationX = offset.x
+                            translationY = offset.y
                         }
-                    }
-                }
+                        .pointerInput(currentPage, pages.size) {
 
-                error != null -> {
+                            var swipeDistance = 0f
+                            var pageChangedBySwipe = false
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
+                            detectTransformGestures { centroid, pan, zoom, _ ->
 
-                        Text(
-                            text = error ?: "Unknown error"
-                        )
-                    }
-                }
+                                val oldScale = scale
+                                val newScale = (oldScale * zoom)
+                                    .coerceIn(1f, 5f)
 
-                pages.isNotEmpty() -> {
+                                // Page swipes are allowed only at the fully zoomed-out scale.
+                                if (
+                                    scale == 1f &&
+                                    newScale == 1f &&
+                                    zoom == 1f &&
+                                    !pageChangedBySwipe
+                                ) {
+                                    swipeDistance += pan.x
 
-                    AsyncImage(
-                        model = pages[currentPage],
-                        contentDescription = "Comic page ${currentPage + 1}",
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                            .pointerInput(currentPage, pages.size) {
-
-                                var dragAmount = 0f
-
-                                detectHorizontalDragGestures(
-                                    onHorizontalDrag = { _, dragDelta ->
-
-                                        dragAmount += dragDelta
-                                    },
-                                    onDragEnd = {
-
-                                        if (dragAmount < -80f) {
-
-                                            if (currentPage < pages.lastIndex) {
-                                                currentPage++
-                                            }
-
-                                        } else if (dragAmount > 80f) {
-
-                                            if (currentPage > 0) {
-                                                currentPage--
-                                            }
+                                    // Require a clear horizontal swipe, not a vertical page movement.
+                                    if (abs(swipeDistance) > 80f &&
+                                        abs(swipeDistance) > abs(pan.y) * 1.5f
+                                    ) {
+                                        if (swipeDistance < 0f &&
+                                            currentPage < pages.lastIndex
+                                        ) {
+                                            currentPage++
+                                            pageChangedBySwipe = true
+                                        } else if (swipeDistance > 0f &&
+                                            currentPage > 0
+                                        ) {
+                                            currentPage--
+                                            pageChangedBySwipe = true
                                         }
-
-                                        dragAmount = 0f
-                                    },
-                                    onDragCancel = {
-                                        dragAmount = 0f
                                     }
-                                )
+                                } else if (newScale > 1f || oldScale > 1f) {
+
+                                    val center = Offset(
+                                        size.width / 2f,
+                                        size.height / 2f
+                                    )
+
+                                    val focalPoint = centroid - center
+
+                                    offset = (
+                                            (offset + focalPoint) *
+                                                    (newScale / oldScale) -
+                                                    focalPoint +
+                                                    (pan * 2.5f)
+                                            )
+
+                                    scale = newScale
+
+                                    if (scale <= 1f) {
+                                        scale = 1f
+                                        offset = Offset.Zero
+                                    } else {
+                                        val maxX =
+                                            size.width * (scale - 1f) / 2f
+
+                                        val maxY =
+                                            size.height * (scale - 1f) / 2f
+
+                                        offset = Offset(
+                                            offset.x.coerceIn(-maxX, maxX),
+                                            offset.y.coerceIn(-maxY, maxY)
+                                        )
+                                    }
+                                }
                             }
-                    )
+                        }
+                        .pointerInput(currentPage) {
+
+                            detectTapGestures(
+                                onTap = {
+                                    controlsVisible = !controlsVisible
+                                },
+                                onDoubleTap = { tapPosition ->
+
+                                    if (scale > 1f) {
+
+                                        scale = 1f
+                                        offset = Offset.Zero
+
+                                    } else {
+
+                                        scale = 2.5f
+
+                                        val center = Offset(
+                                            size.width / 2f,
+                                            size.height / 2f
+                                        )
+
+                                        offset = Offset(
+                                            (center.x - tapPosition.x) * 1.5f,
+                                            (center.y - tapPosition.y) * 1.5f
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                )
+
+                if (controlsVisible) {
 
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .background(Color.Black.copy(alpha = 0.75f))
+                            .padding(
+                                horizontal = 12.dp,
+                                vertical = 8.dp
+                            )
+                    ) {
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+
+                            TextButton(
+                                onClick = onBack
+                            ) {
+                                Text(
+                                    "Back",
+                                    color = Color.White
+                                )
+                            }
+
+                            Text(
+                                text = comicName,
+                                color = Color.White,
+                                maxLines = 1,
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            TextButton(
+                                onClick = {
+                                    controlsVisible = false
+                                }
+                            ) {
+                                Text(
+                                    "Hide",
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .background(Color.Black.copy(alpha = 0.75f))
                             .padding(12.dp)
                     ) {
 
@@ -366,7 +510,8 @@ fun ComicReader(
                             }
 
                             Text(
-                                text = "${currentPage + 1} / ${pages.size}"
+                                text = "${currentPage + 1} / ${pages.size}",
+                                color = Color.White
                             )
 
                             Button(
@@ -390,7 +535,7 @@ fun ComicReader(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
 
-                            Button(
+                            OutlinedButton(
                                 onClick = {
 
                                     bookmarks = if (currentPage in bookmarks) {
@@ -420,6 +565,17 @@ fun ComicReader(
                                     "Bookmarks (${bookmarks.size})"
                                 )
                             }
+                        }
+
+                        if (scale > 1f) {
+
+                            Text(
+                                text = "Zoom: ${(scale * 100).toInt()}%",
+                                color = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(top = 6.dp)
+                            )
                         }
                     }
                 }
@@ -453,6 +609,7 @@ fun ComicReader(
 
                                     currentPage = page
                                     showBookmarks = false
+                                    controlsVisible = true
                                 }
                             ) {
 
