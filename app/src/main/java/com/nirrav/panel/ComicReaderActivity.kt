@@ -27,10 +27,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Size
-import com.github.junrar.Archive
 import com.nirrav.panel.ui.theme.PanelTheme
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 import java.io.File
 import kotlin.math.abs
 
@@ -49,18 +47,29 @@ class ComicReaderActivity : ComponentActivity() {
                         or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 )
 
-        val comicUri = Uri.parse(
-            intent.getStringExtra("comic_uri")
-        )
+        val comicUriString = intent.getStringExtra(EXTRA_COMIC_URI)
+        if (comicUriString.isNullOrBlank()) {
+            finish()
+            return
+        }
 
-        val comicName = intent.getStringExtra("comic_name")
+        val comicUri = Uri.parse(comicUriString)
+
+        val comicName = intent.getStringExtra(EXTRA_COMIC_NAME)
             ?: "Comic"
+
+        val selectedPage = if (savedInstanceState == null) {
+            intent.getIntExtra(EXTRA_SELECTED_PAGE, -1).takeIf { it >= 0 }
+        } else {
+            null
+        }
 
         setContent {
             PanelTheme {
                 ComicReader(
                     comicUri = comicUri,
                     comicName = comicName,
+                    initialPage = selectedPage,
                     onBack = {
                         finish()
                     }
@@ -68,12 +77,19 @@ class ComicReaderActivity : ComponentActivity() {
             }
         }
     }
+
+    companion object {
+        const val EXTRA_COMIC_URI = "comic_uri"
+        const val EXTRA_COMIC_NAME = "comic_name"
+        const val EXTRA_SELECTED_PAGE = "selected_page"
+    }
 }
 
 @Composable
 fun ComicReader(
     comicUri: Uri,
     comicName: String,
+    initialPage: Int? = null,
     onBack: () -> Unit
 ) {
 
@@ -83,7 +99,7 @@ fun ComicReader(
         context.getSharedPreferences("panel_preferences", 0)
     }
 
-    val comicKey = comicUri.toString().hashCode().toString()
+    val comicKey = ComicBookmarkStorage.comicKey(comicUri)
 
     var pages by remember {
         mutableStateOf<List<File>>(emptyList())
@@ -107,12 +123,7 @@ fun ComicReader(
 
     var bookmarks by remember {
         mutableStateOf(
-            preferences.getString("bookmarks_$comicKey", "")
-                ?.split(",")
-                ?.filter { it.isNotEmpty() }
-                ?.mapNotNull { it.toIntOrNull() }
-                ?.toSet()
-                ?: emptySet()
+            ComicBookmarkStorage.loadBookmarks(context, comicUri)
         )
     }
 
@@ -132,7 +143,7 @@ fun ComicReader(
         mutableStateOf(Offset.Zero)
     }
 
-    LaunchedEffect(comicUri) {
+    LaunchedEffect(comicUri, initialPage) {
 
         loading = true
         error = null
@@ -140,77 +151,10 @@ fun ComicReader(
 
         try {
 
-            val extractedPages = withContext(Dispatchers.IO) {
-
-                val outputFolder = File(
-                    context.cacheDir,
-                    "comic_${comicUri.toString().hashCode()}"
-                )
-
-                outputFolder.mkdirs()
-
-                val inputStream = context.contentResolver
-                    .openInputStream(comicUri)
-                    ?: throw Exception("Cannot open comic file")
-
-                val extractedPages = mutableListOf<File>()
-
-                inputStream.use { input ->
-
-                    Archive(input).use { archive ->
-
-                        val imageHeaders = archive.fileHeaders
-                            .filter { header ->
-
-                                !header.isDirectory &&
-                                        header.fileNameString
-                                            .lowercase()
-                                            .let { name ->
-
-                                                name.endsWith(".jpg") ||
-                                                        name.endsWith(".jpeg") ||
-                                                        name.endsWith(".png") ||
-                                                        name.endsWith(".webp") ||
-                                                        name.endsWith(".gif")
-                                            }
-                            }
-                            .sortedBy { header ->
-
-                                header.fileNameString
-                                    .lowercase()
-                                    .replace(Regex("\\d+")) { match ->
-                                        match.value.padStart(12, '0')
-                                    }
-                            }
-
-                        imageHeaders.forEachIndexed { index, header ->
-
-                            val extension = header.fileNameString
-                                .substringAfterLast(".", "jpg")
-
-                            val outputFile = File(
-                                outputFolder,
-                                "$index.$extension"
-                            )
-
-                            if (!outputFile.exists()) {
-
-                                archive.getInputStream(header).use { pageInput ->
-
-                                    outputFile.outputStream().use { output ->
-
-                                        pageInput.copyTo(output)
-                                    }
-                                }
-                            }
-
-                            extractedPages.add(outputFile)
-                        }
-                    }
-                }
-
-                extractedPages
-            }
+            val extractedPages = ComicCbrExtractor.extractPages(
+                context = context,
+                comicUri = comicUri
+            )
 
             pages = extractedPages
 
@@ -220,13 +164,17 @@ fun ComicReader(
 
             } else {
 
-                currentPage = preferences.getInt(
+                currentPage = (initialPage ?: preferences.getInt(
                     "last_page_$comicKey",
                     0
-                ).coerceIn(0, extractedPages.lastIndex)
+                )).coerceIn(0, extractedPages.lastIndex)
+
+                progressReady = true
             }
 
-            progressReady = true
+        } catch (e: CancellationException) {
+
+            throw e
 
         } catch (e: Exception) {
 
@@ -255,12 +203,11 @@ fun ComicReader(
 
     LaunchedEffect(bookmarks, comicKey) {
 
-        preferences.edit()
-            .putString(
-                "bookmarks_$comicKey",
-                bookmarks.sorted().joinToString(",")
-            )
-            .apply()
+        ComicBookmarkStorage.saveBookmarks(
+            context = context,
+            comicUri = comicUri,
+            bookmarks = bookmarks
+        )
     }
 
     Box(

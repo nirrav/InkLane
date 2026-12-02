@@ -23,6 +23,9 @@
             </intent-filter>
         </activity>
         <activity
+            android:name=".ComicThumbnailsActivity"
+            android:exported="false" />
+        <activity
             android:name=".ComicReaderActivity"
             android:exported="false" />
     </application>

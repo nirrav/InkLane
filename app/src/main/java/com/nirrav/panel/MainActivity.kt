@@ -216,16 +216,16 @@ fun ComicShelf() {
 
                                         val intent = Intent(
                                             context,
-                                            ComicReaderActivity::class.java
+                                            ComicThumbnailsActivity::class.java
                                         )
 
                                         intent.putExtra(
-                                            "comic_uri",
+                                            ComicThumbnailsActivity.EXTRA_COMIC_URI,
                                             comic.uri.toString()
                                         )
 
                                         intent.putExtra(
-                                            "comic_name",
+                                            ComicThumbnailsActivity.EXTRA_COMIC_NAME,
                                             comic.name ?: "Comic"
                                         )
 
